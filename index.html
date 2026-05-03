@@ -1,0 +1,966 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>方寸之戰 - 軍情戰報版</title>
+<style>
+  body { font-family: sans-serif; background: #222; color: #eee; margin: 0; padding: 10px; display: flex; flex-direction: column; align-items: center; user-select: none; }
+  
+  .toolbar { background: #333; padding: 10px; border-radius: 8px; margin-bottom: 10px; width: 100%; max-width: 600px; display: flex; flex-direction: column; align-items: center; }
+  .main-tabs { display: flex; gap: 8px; width: 100%; justify-content: space-between; align-items: center;}
+  button { flex: 1; background: #555; color: white; border: none; padding: 10px; border-radius: 6px; font-size: 14px; cursor: pointer; transition: 0.2s; font-weight:bold; white-space: nowrap;}
+  button.active { background: #E91E63; box-shadow: inset 0 0 5px rgba(0,0,0,0.5); }
+  button.btn-p1 { background: #2196F3; }
+  button.btn-p2 { background: #F44336; }
+  
+  .sub-menu { display: none; width: 100%; gap: 6px; flex-wrap: wrap; margin-top: 12px; padding-top: 12px; border-top: 1px solid #555; justify-content: center; }
+  .sub-menu.active { display: flex; }
+  .sub-btn { flex: 0 0 calc(25% - 6px); background: #444; border: 2px solid transparent; font-size: 13px; padding: 8px 2px; }
+  .sub-btn.selected { border-color: #FFEB3B; background: #666; }
+  
+  input[type="number"] { background: #222; color: white; border: 1px solid #777; border-radius: 4px; padding: 4px; text-align: center; font-weight: bold;}
+
+  /* 六角格戰場 */
+  #board-container { position: relative; max-width: 600px; width: 100%; overflow: auto; background: #111; border: 3px solid #555; border-radius: 8px; padding: 15px 5px;}
+  #board { display: flex; flex-direction: column; align-items: center; padding-bottom: 10px;}
+  
+  .hex-row { display: flex; justify-content: center; margin-bottom: -14px; }
+  .hex-row:nth-child(even) { margin-left: 28px; }
+
+  .hex { width: 52px; height: 60px; clip-path: polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%); background: #5a7a4c; margin-right: 4px; position: relative; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: 0.2s; }
+  
+  /* 佈陣區發光提示 */
+  body.phase-deploy1 .hex.deploy-zone-1 { box-shadow: inset 0 0 20px rgba(33, 150, 243, 0.9); border: 2px solid #2196F3;}
+  body.phase-deploy2 .hex.deploy-zone-2 { box-shadow: inset 0 0 20px rgba(244, 67, 54, 0.9); border: 2px solid #F44336;}
+
+  /* 地形與物品 */
+  .hex[data-terrain="road"] { background: #7a7a7a; }
+  .hex[data-terrain="river"] { background: #3498db; }
+  .hex[data-terrain="river"]::before { content: '≈'; color: rgba(255,255,255,0.4); font-size: 1.5em; position: absolute; z-index: 1;}
+  .hex[data-terrain="mountain-2"] { background: #6b5335; }
+  .hex[data-terrain="mountain-2"]::before { content: '⛰️'; color: rgba(255,255,255,0.3); font-size: 1.5em; position: absolute; z-index: 1;}
+  
+  .hex[data-prop="forest"]::after { content: '🌲'; position: absolute; font-size: 1.6em; z-index: 5; opacity: 0.9;}
+  .hex[data-prop="obs-indest"]::after { content: '🧱'; position: absolute; font-size: 1.5em; z-index: 5;}
+  
+  /* 秘密基地 (自己永遠看得到，敵人看不見) */
+  .hex[data-base="1"]::after { content: '🚩'; position: absolute; font-size: 1.5em; z-index: 4; filter: drop-shadow(0 0 5px blue); display:none;}
+  .hex[data-base="2"]::after { content: '🚩'; position: absolute; font-size: 1.5em; z-index: 4; filter: drop-shadow(0 0 5px red); display:none;}
+  body.phase-deploy1 .hex[data-base="1"]::after, body.phase-play1 .hex[data-base="1"]::after { display: block; opacity: 0.6;}
+  body.phase-deploy2 .hex[data-base="2"]::after, body.phase-play2 .hex[data-base="2"]::after { display: block; opacity: 0.6;}
+  .hex[data-base-revealed="true"]::after { display: block !important; opacity: 1 !important;}
+
+  /* 單位 */
+  .unit { position: absolute; width: 75%; height: 65%; border-radius: 50%; border: 2px solid white; z-index: 10; display:flex; flex-wrap: wrap; align-items:center; justify-content:center; font-size: 0.8em; box-shadow: 2px 2px 4px rgba(0,0,0,0.5); pointer-events: none;}
+  .unit[data-owner="1"] { background: #2196F3; } 
+  .unit[data-owner="2"] { background: #F44336; } 
+  
+  .unit.active-unit { border-color: #FFEB3B; box-shadow: 0 0 12px #FFEB3B; transform: scale(1.15); z-index: 20; }
+  
+  /* 各種互動光圈 */
+  .hex.reachable { filter: drop-shadow(0 0 4px #4CAF50); background: #8BC34A; }
+  .hex.attackable { filter: drop-shadow(0 0 4px #F44336); background: #ff7961; }
+  .hex.interactable { filter: drop-shadow(0 0 5px #FFC107); border: 2px dashed #FFC107; z-index: 6;}
+
+  /* 戰爭迷霧與防偷看 */
+  .hex[data-fog="true"] { background: #1a1a1a !important; border: 1px solid #222;}
+  .hex[data-fog="true"]::before, .hex[data-fog="true"]::after { display: none !important; }
+  .hex[data-fog="true"] .unit { display: none !important; }
+  
+  body.phase-play1 .hex[data-fog="true"][data-base="1"]::after { display: block !important; opacity: 0.5 !important;}
+  body.phase-play2 .hex[data-fog="true"][data-base="2"]::after { display: block !important; opacity: 0.5 !important;}
+
+  body.phase-deploy1 .unit[data-owner="2"] { display: none !important; }
+  body.phase-deploy2 .unit[data-owner="1"] { display: none !important; }
+
+  /* 遮罩與控制台 */
+  .overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.95); z-index: 1000; display: none; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 15px;}
+  .panel { background: #333; padding: 20px; border-radius: 10px; width: 95%; max-width: 450px; border: 2px solid #777; max-height: 90vh; overflow-y: auto;}
+  .panel button { margin-top: 10px; width: 100%; padding: 12px; font-size: 1.1em;}
+  
+  .dice-row { display: flex; justify-content: space-between; background: #222; padding: 10px; border-radius: 5px; margin-bottom: 5px; align-items: center;}
+  .die-box { width: 35px; height: 35px; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 1.2em; font-weight: bold; border: 2px solid #555; }
+  .assign-select { background: #444; color: white; border: 1px solid #777; padding: 5px; border-radius: 4px; }
+
+  #status-bar { margin-top: 10px; color: #FFEB3B; font-size: 14px; text-align: center; font-weight: bold;}
+  
+  /* 即時AP與計分板 */
+  .info-bar { display: none; background: #222; border: 1px solid #555; border-radius: 6px; padding: 8px; margin-top: 5px; width: 100%; max-width: 600px; justify-content: space-around; font-size: 14px; font-weight: bold; align-items: center; box-sizing: border-box;}
+</style>
+</head>
+<body class="phase-layout">
+
+<div class="toolbar">
+  <div class="main-tabs">
+    <button id="btn-layout" class="active" onclick="setPhase('layout')">1. 佈局</button>
+    <button id="btn-deploy1" class="btn-p1" onclick="startDeploy(1)">2. P1佈陣</button>
+    <button id="btn-deploy2" class="btn-p2" onclick="startDeploy(2)">3. P2佈陣</button>
+  </div>
+
+  <div id="menu-layout" class="sub-menu active">
+    <button class="sub-btn selected" onclick="setTool('terrain', 'plain', this)">平地</button>
+    <button class="sub-btn" onclick="setTool('terrain', 'road', this)">道路</button>
+    <button class="sub-btn" onclick="setTool('terrain', 'river', this)">河流</button>
+    <button class="sub-btn" onclick="setTool('terrain', 'mountain-2', this)">高山</button>
+    <button class="sub-btn" onclick="setTool('prop', 'forest', this)">+森林</button>
+    <button class="sub-btn" onclick="setTool('prop', 'obs-indest', this)">+石牆</button>
+    <button class="sub-btn" onclick="setTool('prop', 'none', this)" style="background:#800;">清除物品</button>
+    <button class="sub-btn" onclick="autoGenerateTerrain()" style="background:#009688; flex:1 1 100%;">🗺️ 自動生成隨機平衡戰場</button>
+  </div>
+
+  <div id="menu-deploy" class="sub-menu">
+    <div style="width:100%; display:flex; justify-content:space-around; color:#ccc; font-size:13px; margin-bottom:5px;">
+      <label>P1 兵力上限: <input type="number" id="p1-limit" value="4" style="width:35px;"></label>
+      <label>P2 兵力上限: <input type="number" id="p2-limit" value="4" style="width:35px;"></label>
+    </div>
+    <button class="sub-btn selected" onclick="setTool('unit', 'hero', this)">➕ 放置單位</button>
+    <button class="sub-btn" onclick="setTool('base', 'flag', this)" style="background:#800;">🚩 秘密基地</button>
+    <button class="sub-btn" onclick="setTool('erase', 'none', this)" style="background:#555;">移除</button>
+    <button class="sub-btn" onclick="finishDeploy()" style="background:#FF9800; color:#111; flex: 1 1 100%;">✅ 結束此方佈陣</button>
+  </div>
+  
+  <div id="menu-play" class="sub-menu">
+    <button class="sub-btn selected" onclick="setTool('play', 'interact', this)" style="flex:1 1 100%; margin-bottom:6px;">🎲 點選你的單位行動</button>
+    
+    <div style="width:100%; display:flex; gap:6px; margin-bottom:6px;">
+      <button id="btn-scan-action" class="sub-btn" onclick="handleScanOrCapture()" style="background:#FF9800; color:#111; flex:1; padding:10px;">🔭 執行手動偵察</button>
+      <button class="sub-btn" onclick="endUnitAction()" style="background:#607D8B; color:#fff; flex:1; padding:10px;">🛑 結束單位動作</button>
+    </div>
+    
+    <button class="sub-btn" onclick="endTurn()" style="background:#800; flex:1 1 100%; padding:12px; font-size:15px;">⏩ 結束玩家回合 ➔ 換手</button>
+  </div>
+</div>
+
+<!-- 即時戰力雷達與 AP 顯示條 -->
+<div id="scoreboard" class="info-bar" style="background:#1a1a1a;">
+  <span style="color:#2196F3">🔵 藍軍存活: <span id="score-p1">0</span></span>
+  <span style="color:#F44336">🔴 紅軍存活: <span id="score-p2">0</span></span>
+</div>
+<div id="active-ap-bar" class="info-bar">
+  <span style="color:#4CAF50">👣: <span id="ui-ap-move">0</span></span>
+  <span style="color:#F44336">⚔️: <span id="ui-ap-atk">0</span></span>
+  <span style="color:#2196F3">🛡️: <span id="ui-ap-def">0</span></span>
+  <span style="color:#FFC107">🔭: <span id="ui-ap-scan">0</span></span>
+</div>
+
+<div id="board-container">
+  <div id="board"></div>
+</div>
+<div id="status-bar">請共同繪製地形，或點擊「自動生成」！</div>
+
+<!-- 換手遮罩 -->
+<div id="pass-screen" class="overlay">
+  <h1 id="pass-msg" style="color:#FFEB3B; margin-bottom:10px;"></h1>
+  <!-- 戰損報告區將動態插入在此 -->
+  <button id="btn-resume" onclick="resumeGame()" style="background:#4CAF50; margin-top:20px; font-weight:bold;">我拿到了，開始！</button>
+</div>
+
+<!-- 裝備選擇 -->
+<div id="equip-screen" class="overlay">
+  <div class="panel">
+    <h2 style="color:#FFEB3B; margin-top:0;">配置專家裝備 (選2)</h2>
+    <div style="text-align:left; line-height:2;">
+      <label><input type="checkbox" class="eq-cb" value="melee" data-emoji="⚔️"> ⚔️ 近戰 (紅骰, 範圍1)</label><br>
+      <label><input type="checkbox" class="eq-cb" value="ranged" data-emoji="🏹"> 🏹 遠程 (紅骰, 範圍2-3)</label><br>
+      <label><input type="checkbox" class="eq-cb" value="armor" data-emoji="🛡️"> 🛡️ 裝甲 (藍骰, 防禦)</label><br>
+      <label><input type="checkbox" class="eq-cb" value="shoes" data-emoji="👟"> 👟 戰靴 (綠骰, 移動)</label><br>
+      <label><input type="checkbox" class="eq-cb" value="vision" data-emoji="🔭"> 🔭 望遠鏡 (黃骰, 偵察/破壞/佔領)</label>
+    </div>
+    <button onclick="saveEquip()" style="background:#4CAF50;">確認部署</button>
+    <button onclick="document.getElementById('equip-screen').style.display='none'">取消</button>
+  </div>
+</div>
+
+<!-- 骰子與AP控制台 -->
+<div id="dice-screen" class="overlay">
+  <div class="panel">
+    <h3 style="color:#FFEB3B; margin-top:0;">🎲 本回合擲骰結果</h3>
+    <p style="font-size:13px; color:#aaa; margin-top:-10px;">6=3點 | 4,5=2點 | 1,2,3=1點</p>
+    <div id="dice-results"></div>
+    
+    <div style="background:#222; padding:10px; border-radius:5px; margin-top:10px; font-weight:bold;">
+      分配後行動點總計：<br>
+      <span style="color:#4CAF50">👣: <span id="ap-move">0</span></span> | 
+      <span style="color:#F44336">⚔️: <span id="ap-atk">0</span></span> | 
+      <span style="color:#2196F3">🛡️: <span id="ap-def">0</span></span> | 
+      <span style="color:#FFC107">🔭: <span id="ap-scan">0</span></span>
+    </div>
+
+    <button onclick="confirmDice()" style="background:#4CAF50;">✅ 確認鎖定 AP 並開始操作</button>
+  </div>
+</div>
+
+<!-- 戰鬥確認面板 -->
+<div id="combat-screen" class="overlay">
+  <div class="panel">
+    <h2 style="color:#F44336; margin-top:0;">⚔️ 發動攻擊！</h2>
+    <p>你的攻擊 AP：<span id="cbt-atk" style="font-size:1.5em; font-weight:bold; color:#F44336;"></span></p>
+    <p>敵方防禦 AP：<span id="cbt-def" style="font-size:1.5em; font-weight:bold; color:#2196F3;"></span></p>
+    <p id="cbt-river-msg" style="color:#3498db; font-size:13px;"></p>
+    
+    <div id="yellow-boost-box" style="display:none; background:#444; padding:10px; border-radius:5px;">
+      <p style="margin:5px 0; color:#FFC107;">你有剩餘的黃色 AP，可消耗來精準打擊！</p>
+      <button onclick="boostAttack()" style="background:#FFC107; color:#111; width:auto; padding:8px;">消耗 1 黃色AP (+2 攻擊)</button>
+    </div>
+
+    <button onclick="resolveCombat()" style="background:#F44336;">🔥 結算傷害！</button>
+    <button onclick="document.getElementById('combat-screen').style.display='none'">取消攻擊</button>
+  </div>
+</div>
+
+<script>
+  const boardSize = 10; 
+  const boardEl = document.getElementById('board');
+  
+  let currentPhase = 'layout'; 
+  let currentToolCat = 'terrain'; 
+  let currentToolVal = 'plain';   
+  let activePlayer = '1';
+  
+  let pendingCell = null; 
+  let activeUnit = null; 
+  let activeAP = { move:0, atk:0, def:0, scan:0 };
+  let combatData = { attacker: null, target: null, atkScore: 0, defScore: 0, hex: null };
+
+  function initHexBoard() {
+    boardEl.innerHTML = ''; 
+    for (let r = 0; r < boardSize; r++) {
+      const rowDiv = document.createElement('div');
+      rowDiv.className = 'hex-row';
+      for (let c = 0; c < boardSize; c++) {
+        const hex = document.createElement('div');
+        hex.className = 'hex';
+        hex.dataset.terrain = 'plain';
+        hex.dataset.prop = 'none';
+        hex.dataset.base = 'none';
+        hex.dataset.row = r; 
+        
+        let q = c;
+        let r_axial = r - Math.floor(c/2);
+        hex.dataset.q = q;
+        hex.dataset.r = r_axial;
+        hex.dataset.s = -q - r_axial;
+
+        hex.addEventListener('mousedown', handleHexClick);
+        rowDiv.appendChild(hex);
+      }
+      boardEl.appendChild(rowDiv);
+    }
+  }
+  initHexBoard();
+
+  function hexDistance(h1, h2) {
+    let q1 = parseInt(h1.dataset.q), r1 = parseInt(h1.dataset.r), s1 = parseInt(h1.dataset.s);
+    let q2 = parseInt(h2.dataset.q), r2 = parseInt(h2.dataset.r), s2 = parseInt(h2.dataset.s);
+    return Math.max(Math.abs(q1 - q2), Math.abs(r1 - r2), Math.abs(s1 - s2));
+  }
+
+  function autoGenerateTerrain() {
+    if(!confirm("這會清空目前的地形，確定要自動生成嗎？")) return;
+    document.querySelectorAll('.hex').forEach(hex => {
+      hex.dataset.terrain = 'plain';
+      hex.dataset.prop = 'none';
+      let r = parseInt(hex.dataset.row);
+      let mid = Math.floor(boardSize/2);
+      
+      if (r === mid || r === mid - 1) {
+          hex.dataset.terrain = 'river';
+      } else if (r > 1 && r < boardSize - 2) {
+          let rand = Math.random();
+          if(rand < 0.20) hex.dataset.prop = 'forest';
+          else if (rand < 0.35) hex.dataset.terrain = 'mountain-2';
+          else if (rand < 0.45) hex.dataset.prop = 'obs-indest';
+      }
+    });
+  }
+
+  function updateDeploymentZones() {
+    document.querySelectorAll('.hex').forEach(h => h.classList.remove('deploy-zone-1', 'deploy-zone-2'));
+    if(currentPhase === 'deploy1') {
+       document.querySelectorAll('.hex').forEach(h => { if(parseInt(h.dataset.row) <= 1) h.classList.add('deploy-zone-1'); });
+    } else if(currentPhase === 'deploy2') {
+       document.querySelectorAll('.hex').forEach(h => { if(parseInt(h.dataset.row) >= boardSize - 2) h.classList.add('deploy-zone-2'); });
+    }
+  }
+
+  function setPhase(phase) {
+    document.body.className = `phase-${phase}`;
+    currentPhase = phase;
+    document.querySelectorAll('.sub-menu').forEach(m => m.classList.remove('active'));
+    clearActive();
+    document.getElementById('active-ap-bar').style.display = 'none';
+    document.getElementById('scoreboard').style.display = 'none';
+
+    if(phase === 'layout') {
+      document.querySelector('.main-tabs').style.display = 'flex';
+      document.querySelectorAll('.main-tabs button').forEach(b => b.classList.remove('active'));
+      document.getElementById('btn-layout').classList.add('active');
+      document.getElementById('menu-layout').classList.add('active');
+      setTool('terrain', 'plain', document.querySelector('#menu-layout .sub-btn'));
+      removeFog();
+    } else if (phase.startsWith('deploy')) {
+      document.querySelector('.main-tabs').style.display = 'flex';
+      document.querySelectorAll('.main-tabs button').forEach(b => b.classList.remove('active'));
+      document.getElementById(`btn-${phase}`).classList.add('active');
+      document.getElementById('menu-deploy').classList.add('active');
+    } else if(phase.startsWith('play')) {
+      document.querySelector('.main-tabs').style.display = 'none'; 
+      document.getElementById('menu-play').classList.add('active');
+      setTool('play', 'interact', document.querySelector('#menu-play .sub-btn'));
+      document.getElementById('active-ap-bar').style.display = 'flex';
+      document.getElementById('scoreboard').style.display = 'flex';
+      updateScoreboard();
+    }
+    
+    updateDeploymentZones();
+  }
+
+  function setTool(cat, val, btnEl) {
+    currentToolCat = cat; currentToolVal = val;
+    const btns = btnEl.parentElement.querySelectorAll('.sub-btn');
+    btns.forEach(b => b.classList.remove('selected'));
+    if(btnEl) btnEl.classList.add('selected');
+  }
+
+  function startDeploy(player) {
+    activePlayer = player.toString();
+    setPhase(`deploy${player}`);
+    setTool('unit', 'hero', document.querySelector('#menu-deploy .sub-btn'));
+    showPassScreen(`請將手機交給 Player ${player}\n準備秘密佈陣！`);
+  }
+
+  function finishDeploy() {
+    let limit = parseInt(document.getElementById(`p${activePlayer}-limit`).value) || 4;
+    let currentCount = document.querySelectorAll(`.unit[data-owner="${activePlayer}"]`).length;
+    let baseCount = document.querySelectorAll(`.hex[data-base="${activePlayer}"]`).length;
+    
+    if(currentCount === 0 || baseCount === 0) {
+      return alert("⚠️ 你必須至少放置 1 個單位與 1 個秘密基地才能結束佈陣！");
+    }
+
+    if(currentPhase === 'deploy1') startDeploy(2);
+    else {
+      activePlayer = '1';
+      resetUnitsState('1');
+      resetUnitsState('2');
+      showPassScreen(`雙方佈陣完畢！\n戰鬥開始！請將手機交回 Player 1`, 'play1');
+    }
+  }
+
+  // 更新戰力雷達
+  function updateScoreboard() {
+    document.getElementById('score-p1').innerText = document.querySelectorAll('.unit[data-owner="1"]').length;
+    document.getElementById('score-p2').innerText = document.querySelectorAll('.unit[data-owner="2"]').length;
+  }
+
+  // 產生軍情戰報 HTML
+  function getDamageReport() {
+    let p1Units = document.querySelectorAll('.unit[data-owner="1"]');
+    let p2Units = document.querySelectorAll('.unit[data-owner="2"]');
+
+    function formatTeam(units) {
+      if(units.length === 0) return "<i>全軍覆沒</i>";
+      let list = [];
+      units.forEach(u => {
+        let hp = u.dataset.hp;
+        let emojis = u.innerHTML;
+        list.push(`<span style="background:#444; padding:4px 8px; border-radius:4px; margin-right:4px; display:inline-block; margin-bottom:4px; color:#fff;">${emojis} <b>${hp}HP</b></span>`);
+      });
+      return list.join(' ');
+    }
+
+    return `
+      <div style="font-size:14px; margin-top:15px; text-align:left; background:#1a1a1a; padding:15px; border-radius:8px; border:1px solid #555; width:100%; box-sizing:border-box;">
+        <h3 style="margin-top:0; color:#ddd; text-align:center; border-bottom:1px solid #444; padding-bottom:5px;">📊 本回合戰場情報</h3>
+        <div style="color:#2196F3; margin-bottom:12px;"><b>🔵 藍軍 (P1)：</b><br>${formatTeam(p1Units)}</div>
+        <div style="color:#F44336;"><b>🔴 紅軍 (P2)：</b><br>${formatTeam(p2Units)}</div>
+      </div>
+    `;
+  }
+
+  function showPassScreen(msg, nextPhase = null, showReport = false) {
+    document.getElementById('pass-screen').style.display = 'flex';
+    
+    let finalMsg = msg;
+    if(showReport) finalMsg += getDamageReport();
+    
+    document.getElementById('pass-msg').innerHTML = finalMsg;
+    document.getElementById('btn-resume').style.display = 'block';
+    
+    if(nextPhase) currentPhase = nextPhase;
+    document.body.className = `phase-${currentPhase}`; 
+    updateDeploymentZones();
+  }
+
+  function triggerGameOver(winnerColor) {
+    removeFog();
+    document.querySelectorAll('.unit').forEach(u => u.dataset.tempVision = '0');
+    document.getElementById('status-bar').innerHTML = `🎉 遊戲結束！<span style="color:${winnerColor==='1'?'#2196F3':'#F44336'}">Player ${winnerColor} 獲勝！</span>`;
+    document.getElementById('menu-play').style.display = 'none'; 
+    document.getElementById('active-ap-bar').style.display = 'none';
+    document.getElementById('scoreboard').style.display = 'none';
+    
+    document.getElementById('pass-screen').style.display = 'flex';
+    document.getElementById('pass-msg').innerHTML = `🏆 史詩級勝利！<br><br>恭喜 Player ${winnerColor} 贏得了這場戰爭！`;
+    document.getElementById('btn-resume').style.display = 'none'; 
+  }
+
+  function checkAnnihilation() {
+    let p1Count = document.querySelectorAll('.unit[data-owner="1"]').length;
+    let p2Count = document.querySelectorAll('.unit[data-owner="2"]').length;
+    if(p1Count === 0) { triggerGameOver('2'); return true; }
+    else if(p2Count === 0) { triggerGameOver('1'); return true; }
+    return false;
+  }
+
+  function resumeGame() {
+    document.getElementById('pass-screen').style.display = 'none';
+    if(currentPhase.startsWith('play')) {
+      setPhase(currentPhase); 
+      document.getElementById('status-bar').innerText = `Player ${activePlayer} 回合：請進行戰術調度`;
+      updateFog();
+    }
+  }
+
+  function resetUnitsState(player) {
+    document.querySelectorAll(`.unit[data-owner="${player}"]`).forEach(u => {
+      u.dataset.hasRolled = 'false';
+      u.dataset.apMove = '0';
+      u.dataset.apAtk = '0';
+      u.dataset.apDef = '0';
+      u.dataset.apScan = '0';
+      u.dataset.tempVision = '0';
+      u.style.opacity = '1';
+    });
+  }
+
+  function endTurn() {
+    try {
+      clearActive();
+      document.querySelectorAll('.unit').forEach(u => u.dataset.tempVision = '0'); 
+      
+      activePlayer = activePlayer === '1' ? '2' : '1';
+      resetUnitsState(activePlayer);
+      
+      document.querySelectorAll('.hex').forEach(h => h.dataset.fog = 'true'); 
+      showPassScreen(`回合結束！<br><span style="font-size:0.7em; color:#aaa;">請將手機交給 Player ${activePlayer}</span>`, `play${activePlayer}`, true);
+    } catch(err) {
+      alert("換手發生錯誤: " + err.message);
+    }
+  }
+
+  function handleHexClick(e) {
+    const hex = e.target.closest('.hex');
+    if (!hex) return;
+
+    if (currentPhase === 'layout') {
+      if (currentToolCat === 'terrain') hex.dataset.terrain = currentToolVal;
+      else if (currentToolCat === 'prop') hex.dataset.prop = currentToolVal;
+    } 
+    else if (currentPhase.startsWith('deploy')) {
+      let r = parseInt(hex.dataset.row);
+      if (currentPhase === 'deploy1' && r > 1) return alert("⚠️ 只能在藍色陣地 (最上方 2 排) 佈陣！");
+      if (currentPhase === 'deploy2' && r < boardSize - 2) return alert("⚠️ 只能在紅色陣地 (最下方 2 排) 佈陣！");
+
+      if (currentToolCat === 'erase') {
+        if(hex.querySelector('.unit')) hex.innerHTML = '';
+        if(hex.dataset.base === activePlayer) hex.dataset.base = 'none';
+      } else if (currentToolCat === 'base') {
+        document.querySelectorAll(`.hex[data-base="${activePlayer}"]`).forEach(h => h.dataset.base = 'none');
+        hex.dataset.base = activePlayer;
+      } else if (currentToolCat === 'unit') {
+        let limit = parseInt(document.getElementById(`p${activePlayer}-limit`).value) || 4;
+        let currentCount = document.querySelectorAll(`.unit[data-owner="${activePlayer}"]`).length;
+        if(currentCount >= limit && !hex.querySelector('.unit')) {
+            return alert(`兵力已達上限 (${limit}隻)！請先移除其他單位。`);
+        }
+        
+        pendingCell = hex;
+        document.querySelectorAll('.eq-cb').forEach(cb => cb.checked = false);
+        document.getElementById('equip-screen').style.display = 'flex';
+      }
+    } 
+    else if (currentPhase.startsWith('play')) {
+      handlePlayAction(hex);
+    }
+  }
+
+  function saveEquip() {
+    const checked = document.querySelectorAll('.eq-cb:checked');
+    if(checked.length !== 2) return alert("請精準選擇 2 項裝備！");
+    
+    const unitEl = document.createElement('div');
+    unitEl.className = `unit`;
+    unitEl.dataset.owner = activePlayer;
+    unitEl.dataset.hp = 4; 
+    unitEl.dataset.hasRolled = 'false';
+    
+    let emojis = "";
+    let eqKeys = [];
+    checked.forEach(cb => { emojis += cb.dataset.emoji; eqKeys.push(cb.value); });
+    
+    unitEl.dataset.equips = eqKeys.join(',');
+    unitEl.innerHTML = emojis;
+    
+    if(pendingCell.querySelector('.unit')) pendingCell.innerHTML = '';
+    pendingCell.appendChild(unitEl);
+    updateScoreboard();
+    document.getElementById('equip-screen').style.display = 'none';
+  }
+
+  function handlePlayAction(hex) {
+    const unit = hex.querySelector('.unit');
+    
+    if (unit && unit.dataset.owner === activePlayer) {
+      if(activeUnit === unit) {
+         // 不做任何事
+      } else {
+         clearActive();
+         activeUnit = unit;
+         unit.classList.add('active-unit');
+         
+         if(unit.dataset.hasRolled !== 'true') {
+             openDicePanel(unit); 
+         } else {
+             loadAPFromUnit(unit);
+             highlightReachable(hex);
+             highlightAttackable(hex);
+             highlightInteractables(hex);
+         }
+      }
+      return;
+    }
+
+    if (activeUnit) {
+      if(hex.classList.contains('reachable')) {
+        const cost = parseInt(hex.dataset.moveCost);
+        if(activeAP.move < cost) return;
+        activeAP.move -= cost;
+        activeUnit.dataset.tempVision = '0'; 
+        saveAPToUnit();
+        
+        hex.appendChild(activeUnit);
+        
+        clearHighlights();
+        updateFog(); 
+        
+        if(activeAP.move > 0) highlightReachable(activeUnit.parentElement);
+        if(activeAP.atk > 0) highlightAttackable(activeUnit.parentElement);
+        if(activeAP.scan > 0) highlightInteractables(activeUnit.parentElement);
+      } 
+      else if (hex.classList.contains('attackable') && unit) {
+        initCombat(activeUnit, unit, hex);
+      }
+      else if (hex.classList.contains('attackable') && hex.dataset.prop === 'forest') {
+        if(confirm("💥 確定要消耗 1 點攻擊 AP 破壞這片森林嗎？")) {
+           hex.dataset.prop = 'none';
+           activeAP.atk -= 1;
+           saveAPToUnit();
+           clearHighlights();
+           updateFog();
+           if(activeAP.move > 0) highlightReachable(activeUnit.parentElement);
+           if(activeAP.atk > 0) highlightAttackable(activeUnit.parentElement);
+           if(activeAP.scan > 0) highlightInteractables(activeUnit.parentElement);
+        }
+      }
+      else if (hex.classList.contains('interactable') && hex.dataset.prop === 'obs-indest') {
+        if(confirm("🧱 確定要消耗 1 點黃色 AP 破壞這道堅固的石牆嗎？")) {
+           hex.dataset.prop = 'none';
+           activeAP.scan -= 1;
+           saveAPToUnit();
+           clearHighlights();
+           updateFog();
+           if(activeAP.move > 0) highlightReachable(activeUnit.parentElement);
+           if(activeAP.atk > 0) highlightAttackable(activeUnit.parentElement);
+           if(activeAP.scan > 0) highlightInteractables(activeUnit.parentElement);
+        }
+      }
+    }
+  }
+
+  function endUnitAction() {
+    if(!activeUnit) return alert("⚠️ 請先點選一個你的單位！");
+    activeAP = { move:0, atk:0, def:0, scan:0 }; 
+    saveAPToUnit();
+    clearActive(); 
+  }
+
+  function clearActive() {
+    if(activeUnit) {
+      activeUnit.classList.remove('active-unit');
+      if(activeUnit.dataset.hasRolled === 'true' && activeUnit.dataset.apMove==='0' && activeUnit.dataset.apAtk==='0' && activeUnit.dataset.apScan==='0') {
+         activeUnit.style.opacity = '0.5'; 
+      }
+    }
+    activeUnit = null;
+    activeAP = { move:0, atk:0, def:0, scan:0 };
+    refreshAPUI();
+    clearHighlights();
+  }
+  
+  function clearHighlights() {
+    document.querySelectorAll('.hex').forEach(h => {
+      h.classList.remove('reachable', 'attackable', 'interactable');
+      h.dataset.moveCost = '';
+    });
+  }
+
+  function saveAPToUnit() {
+    if(!activeUnit) return;
+    activeUnit.dataset.apMove = activeAP.move;
+    activeUnit.dataset.apAtk = activeAP.atk;
+    activeUnit.dataset.apDef = activeAP.def;
+    activeUnit.dataset.apScan = activeAP.scan;
+    refreshAPUI();
+  }
+
+  function loadAPFromUnit(unit) {
+    activeAP = {
+      move: parseInt(unit.dataset.apMove || 0),
+      atk: parseInt(unit.dataset.apAtk || 0),
+      def: parseInt(unit.dataset.apDef || 0),
+      scan: parseInt(unit.dataset.apScan || 0)
+    };
+    refreshAPUI();
+  }
+
+  function refreshAPUI() {
+    document.getElementById('ui-ap-move').innerText = activeAP.move;
+    document.getElementById('ui-ap-atk').innerText = activeAP.atk;
+    document.getElementById('ui-ap-def').innerText = activeAP.def;
+    document.getElementById('ui-ap-scan').innerText = activeAP.scan; 
+
+    let btnScan = document.getElementById('btn-scan-action');
+    if(btnScan) {
+        if(activeUnit) {
+            let hex = activeUnit.parentElement;
+            if(hex && hex.dataset.base !== 'none' && hex.dataset.base !== activePlayer) {
+                btnScan.innerText = "🚩 佔領基地 !";
+                btnScan.style.background = "#E91E63";
+                btnScan.style.color = "#fff";
+            } else {
+                btnScan.innerText = "🔭 執行手動偵察";
+                btnScan.style.background = "#FF9800";
+                btnScan.style.color = "#111";
+            }
+        }
+    }
+  }
+
+  let currentRolls = [];
+  function openDicePanel(unit) {
+    const panel = document.getElementById('dice-results');
+    panel.innerHTML = '';
+    currentRolls = [];
+    
+    const hp = parseInt(unit.dataset.hp);
+    let whiteCount = (hp >= 2) ? 2 : (hp === 1) ? 1 : 0;
+    
+    for(let i=0; i<whiteCount; i++) {
+      let r = rollDie();
+      let row = document.createElement('div');
+      row.className = 'dice-row';
+      row.innerHTML = `
+        <div class="die-box" style="background:#eee;color:#111;">${r.roll}</div>
+        <strong style="color:#4CAF50;">+${r.ap} AP</strong> ➔
+        <select class="assign-select white-assign" data-ap="${r.ap}">
+          <option value="move">👣 移動</option>
+          <option value="atk">⚔️ 攻擊</option>
+          <option value="def">🛡️ 防禦</option>
+          <option value="scan">🔭 黃色動作</option>
+        </select>
+      `;
+      panel.appendChild(row);
+    }
+
+    let equips = unit.dataset.equips.split(',');
+    if(hp >= 3 && equips[0]) generateEquipDie(panel, equips[0]);
+    if(hp >= 4 && equips[1]) generateEquipDie(panel, equips[1]);
+    
+    document.getElementById('dice-screen').style.display = 'flex';
+    updateAPPreview();
+    
+    document.querySelectorAll('.white-assign').forEach(sel => sel.addEventListener('change', updateAPPreview));
+  }
+
+  function generateEquipDie(panel, eq) {
+    let r = rollDie();
+    let row = document.createElement('div');
+    row.className = 'dice-row';
+    let type = '', color = '';
+    if(eq === 'melee' || eq === 'ranged') { type='atk'; color='#F44336'; }
+    if(eq === 'armor') { type='def'; color='#2196F3'; }
+    if(eq === 'shoes') { type='move'; color='#4CAF50'; }
+    if(eq === 'vision') { type='scan'; color='#FFC107'; } 
+    
+    currentRolls.push({type, ap: r.ap});
+    row.innerHTML = `<span style="color:${color};font-weight:bold;">專長骰</span>
+                     <div class="die-box" style="background:${color};color:${eq==='vision'?'#111':'#fff'};">${r.roll}</div>
+                     <strong style="color:#4CAF50;">+${r.ap} AP</strong>`;
+    panel.appendChild(row);
+  }
+
+  function rollDie() {
+    let roll = Math.floor(Math.random() * 6) + 1;
+    let ap = (roll === 6) ? 3 : (roll >= 4) ? 2 : 1;
+    return {roll, ap};
+  }
+
+  function updateAPPreview() {
+    activeAP = { move:0, atk:0, def:0, scan:0 };
+    currentRolls.forEach(r => { activeAP[r.type] += r.ap; });
+    document.querySelectorAll('.white-assign').forEach(sel => {
+      activeAP[sel.value] += parseInt(sel.dataset.ap);
+    });
+    
+    document.getElementById('ap-move').innerText = activeAP.move;
+    document.getElementById('ap-atk').innerText = activeAP.atk;
+    document.getElementById('ap-def').innerText = activeAP.def;
+    document.getElementById('ap-scan').innerText = activeAP.scan; 
+  }
+
+  function confirmDice() {
+    updateAPPreview();
+    activeUnit.dataset.hasRolled = 'true'; 
+    saveAPToUnit(); 
+    
+    document.getElementById('dice-screen').style.display = 'none';
+    highlightReachable(activeUnit.parentElement);
+    highlightAttackable(activeUnit.parentElement);
+    highlightInteractables(activeUnit.parentElement);
+  }
+
+  // --- 防疊加偵察修正 ---
+  function handleScanOrCapture() {
+    if(!activeUnit) return alert("⚠️ 請先點擊選擇一個你的單位！");
+    if(activeAP.scan <= 0) return alert("⚠️ 該單位已經沒有黃色 AP 了！");
+
+    const hex = activeUnit.parentElement;
+    
+    // 佔領基地邏輯
+    if(hex.dataset.base !== 'none' && hex.dataset.base !== activePlayer) {
+        activeAP.scan -= 1;
+        saveAPToUnit();
+        alert(`🏆 佔領成功！Player ${activePlayer} 攻陷了敵方秘密基地！`);
+        triggerGameOver(activePlayer);
+    } 
+    // 偵察雷達邏輯
+    else {
+        // 防止原地疊加偵察
+        if (parseInt(activeUnit.dataset.tempVision || 0) >= 1) {
+            return alert("⚠️ 該單位已經開啟過偵察雷達，無法原地疊加視野！\n(提示：移動後可再次偵察)");
+        }
+
+        activeAP.scan -= 1;
+        saveAPToUnit(); 
+        
+        activeUnit.dataset.tempVision = 1; // 固定為 1，不允許無限疊加
+        
+        let baseFound = false;
+        let totalVision = 1 + parseInt(activeUnit.dataset.tempVision);
+        if(activeUnit.parentElement.dataset.terrain === 'mountain-2') totalVision += 1;
+        
+        document.querySelectorAll('.hex[data-base]').forEach(h => {
+           if(h.dataset.base !== 'none' && h.dataset.base !== activePlayer) {
+             if(hexDistance(activeUnit.parentElement, h) <= totalVision) {
+               h.dataset.baseRevealed = 'true';
+               baseFound = true;
+             }
+           }
+        });
+        
+        if(baseFound) alert('🚨 偵察大成功！發現敵方秘密基地！快去佔領它！');
+        else alert(`🔭 偵察完成！消耗 1 點黃色 AP。\n視野向外擴展 1 格！\n(注意：再次移動後此額外視野會消失)`);
+        
+        updateFog();
+        highlightInteractables(activeUnit.parentElement);
+    }
+  }
+
+  function highlightReachable(startHex) {
+    if(activeAP.move <= 0) return;
+    document.querySelectorAll('.hex').forEach(targetHex => {
+      if(targetHex === startHex) return;
+      if(targetHex.querySelector('.unit')) return; 
+      if(targetHex.dataset.prop === 'obs-indest') return; 
+      
+      let dist = hexDistance(startHex, targetHex);
+      if(dist > activeAP.move) return; 
+      
+      let cost = 1;
+      let t = targetHex.dataset.terrain;
+      if(t === 'mountain-2' || t === 'river' || targetHex.dataset.prop === 'forest') cost = 2;
+      
+      let reqAp = dist;
+      if(cost === 2) reqAp += 1; 
+      
+      if(reqAp <= activeAP.move) { 
+         targetHex.classList.add('reachable');
+         targetHex.dataset.moveCost = reqAp === dist ? 1 : 2; 
+      }
+    });
+  }
+
+  function highlightAttackable(startHex) {
+    if(activeAP.atk <= 0) return;
+    const equips = activeUnit.dataset.equips || "";
+    
+    let minRange = 1, maxRange = 1; 
+    
+    // 遠程射程絕對距離修正 (純遠程 2~3格，遠近雙修 1~3格)
+    if (equips.includes('ranged') && !equips.includes('melee')) { 
+        minRange = 2; maxRange = 3; 
+    } else if (equips.includes('ranged') && equips.includes('melee')) { 
+        minRange = 1; maxRange = 3; 
+    } 
+    
+    document.querySelectorAll('.hex').forEach(targetHex => {
+      let dist = hexDistance(startHex, targetHex);
+      if(dist >= minRange && dist <= maxRange) {
+         const enemy = targetHex.querySelector('.unit');
+         const prop = targetHex.dataset.prop;
+         if((enemy && enemy.dataset.owner !== activePlayer) || prop === 'forest') {
+            targetHex.classList.add('attackable');
+         }
+      }
+    });
+  }
+
+  function highlightInteractables(startHex) {
+    if(activeAP.scan <= 0) return;
+    document.querySelectorAll('.hex').forEach(targetHex => {
+      if(targetHex.dataset.prop === 'obs-indest' && hexDistance(startHex, targetHex) === 1) {
+         targetHex.classList.add('interactable');
+      }
+    });
+  }
+
+  function initCombat(atkUnit, defUnit, defHex) {
+    combatData = { attacker: atkUnit, target: defUnit, hex: defHex, atkScore: activeAP.atk, defScore: 0 };
+    
+    let defAP = parseInt(defUnit.dataset.apDef || 0);
+    if(defAP === 0 && defUnit.dataset.equips.includes('armor')) {
+       defAP = rollDie().ap; 
+    }
+    
+    let riverMsg = "";
+    if(defHex.dataset.terrain === 'river') {
+       defAP = Math.max(0, defAP - 2); 
+       riverMsg = "⚠️ 敵方位於河流，防禦點數強制 -2！";
+    }
+
+    combatData.defScore = defAP;
+    document.getElementById('cbt-atk').innerText = combatData.atkScore;
+    document.getElementById('cbt-def').innerText = combatData.defScore;
+    document.getElementById('cbt-river-msg').innerText = riverMsg;
+    
+    const yBox = document.getElementById('yellow-boost-box');
+    let scanAP = parseInt(atkUnit.dataset.apScan || 0);
+    if(scanAP > 0) yBox.style.display = 'block';
+    else yBox.style.display = 'none';
+
+    document.getElementById('combat-screen').style.display = 'flex';
+  }
+
+  function boostAttack() {
+    let scanAP = parseInt(activeUnit.dataset.apScan || 0);
+    if(scanAP > 0) {
+      activeUnit.dataset.apScan = scanAP - 1;
+      activeAP.scan = activeUnit.dataset.apScan; 
+      combatData.atkScore += 2;
+      document.getElementById('cbt-atk').innerText = combatData.atkScore;
+      document.getElementById('yellow-boost-box').style.display = 'none';
+      refreshAPUI();
+    }
+  }
+
+  function resolveCombat() {
+    document.getElementById('combat-screen').style.display = 'none';
+    
+    if(combatData.atkScore > combatData.defScore) {
+       let hp = parseInt(combatData.target.dataset.hp);
+       hp--;
+       
+       if(hp <= 0) {
+          alert('💥 致命一擊！敵方單位被徹底摧毀！');
+          combatData.target.parentElement.removeChild(combatData.target);
+          updateScoreboard();
+          if(checkAnnihilation()) return; 
+       } else {
+          combatData.target.dataset.hp = hp;
+          let equips = combatData.target.dataset.equips.split(',');
+          if(hp === 3 && equips.length > 0) equips.pop();
+          if(hp === 2 && equips.length > 0) equips.pop();
+          combatData.target.dataset.equips = equips.join(',');
+          
+          let emojis = "";
+          if(hp >= 3) {
+             equips.forEach(eq => {
+               const cb = document.querySelector(`input[value="${eq}"]`);
+               if(cb) emojis += cb.dataset.emoji;
+             });
+          } else if (hp === 2) emojis = "🤕🤕";
+            else if (hp === 1) emojis = "💀";
+            
+          combatData.target.innerHTML = emojis;
+          alert(`⚔️ 攻擊成功！扣除敵方 1 點血量/裝備！\n(敵方剩餘HP: ${hp}/4)`);
+       }
+    } else {
+       alert('🛡️ 攻擊失敗！點數不足或被對方裝甲擋下！');
+    }
+    
+    activeAP.atk = 0; 
+    saveAPToUnit();
+    clearHighlights();
+    if(activeAP.move > 0) highlightReachable(activeUnit.parentElement);
+  }
+
+  function updateFog() {
+    document.querySelectorAll('.hex').forEach(h => h.dataset.fog = 'true');
+
+    const myUnits = document.querySelectorAll(`.unit[data-owner="${activePlayer}"]`);
+    myUnits.forEach(u => {
+      const hex = u.parentElement;
+      if(!hex || !hex.classList.contains('hex')) return; 
+
+      let vision = 1 + parseInt(u.dataset.tempVision || 0); 
+      if(hex.dataset.terrain === 'mountain-2') vision += 1; 
+      
+      document.querySelectorAll('.hex').forEach(target => {
+        let dist = hexDistance(hex, target);
+        if(dist <= vision) target.dataset.fog = 'false';
+      });
+    });
+  }
+
+  function removeFog() {
+    document.querySelectorAll('.hex').forEach(h => h.dataset.fog = 'false');
+  }
+
+  boardEl.addEventListener('mouseover', (e) => {
+    if (e.buttons === 1 && currentPhase === 'layout') {
+      const cell = e.target.closest('.hex');
+      if (cell) {
+        if (currentToolCat === 'terrain') cell.dataset.terrain = currentToolVal;
+        else if (currentToolCat === 'prop') cell.dataset.prop = currentToolVal;
+      }
+    }
+  });
+  
+  boardEl.addEventListener('touchmove', (e) => {
+    if (currentPhase === 'layout') {
+      e.preventDefault();
+      const touch = e.touches[0];
+      const el = document.elementFromPoint(touch.clientX, touch.clientY);
+      const cell = el ? el.closest('.hex') : null;
+      if (cell) {
+        if (currentToolCat === 'terrain') cell.dataset.terrain = currentToolVal;
+        else if (currentToolCat === 'prop') cell.dataset.prop = currentToolVal;
+      }
+    }
+  }, { passive: false });
+</script>
+
+</body>
+</html>
